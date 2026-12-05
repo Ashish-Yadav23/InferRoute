@@ -29,6 +29,7 @@
 - [Cache Invalidation, Versioning & Exact Match](#cache-invalidation-versioning--exact-match)
 - [Multimodal Messages & Cache Keys](#multimodal-messages--cache-keys)
 - [Budget and Cost Tracking](#budget-and-cost-tracking)
+- [Complexity Classification (Phase 2A)](#complexity-classification-phase-2a)
 - [OpenAI-Compatible Gateway (InferRoute)](#openai-compatible-gateway-inferroute)
 - [FastAPI Integration](#fastapi-integration)
 - [Async Context Manager](#async-context-manager)
@@ -545,6 +546,7 @@ Adding a new provider = subclass `LLMProvider`, then call `register_provider("na
 llm_cache_router/
   cache/          # memory (FAISS) / redis / qdrant backends
   providers/      # openai, anthropic, gemini, ollama, minimax, qwen
+  routing/        # deterministic query complexity classifier (Phase 2A)
   strategies/     # cheapest, fastest, fallback
   embeddings/     # SentenceEncoder, HashingEncoder
   cost/           # CostTracker with daily/monthly budgets
@@ -556,6 +558,12 @@ llm_cache_router/
   retry.py        # RetryConfig + exponential backoff
   warmup.py       # async warmup helper
 ```
+
+## Complexity Classification (Phase 2A)
+
+`ComplexityClassifier` (`llm_cache_router.routing`) classifies chat requests deterministically and offline into `simple` (`0–30`), `moderate` (`31–65`), or `complex` (`66–100`) with bounded scores and explainable `reasons` across length/context, code, reasoning, constraint, and task signals.
+
+See [docs/complexity-classification.md](docs/complexity-classification.md) for the scoring methodology, threshold configuration, limitations, and Phase 2B integration plan.
 
 ## Development
 

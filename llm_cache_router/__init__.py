@@ -6,6 +6,12 @@ from llm_cache_router.models import (
     RoutingStrategy,
 )
 from llm_cache_router.router import LLMRouter
+from llm_cache_router.routing import (
+    ComplexityClassifier,
+    ComplexityConfig,
+    ComplexityLevel,
+    ComplexityResult,
+)
 
 try:
     from llm_cache_router.gateway import GatewayConfig, create_app
@@ -37,6 +43,10 @@ __all__ = [
     "LLMResponse",
     "LLMStreamChunk",
     "RouterStats",
+    "ComplexityClassifier",
+    "ComplexityConfig",
+    "ComplexityLevel",
+    "ComplexityResult",
     "GatewayConfig",
     "create_app",
     "cached_llm",
