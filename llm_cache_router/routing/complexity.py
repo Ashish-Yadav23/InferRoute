@@ -4,11 +4,12 @@ import math
 import re
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from llm_cache_router.models import Message
+if TYPE_CHECKING:
+    from llm_cache_router.models import Message
 
 CLASSIFIER_VERSION = "2a.1"
 

@@ -7,10 +7,18 @@ from llm_cache_router.models import (
 )
 from llm_cache_router.router import LLMRouter
 from llm_cache_router.routing import (
+    AUTO_ROUTING_MODEL,
+    AutoRoutingConfigError,
+    AutoRoutingError,
+    AutoRoutingNotConfiguredError,
     ComplexityClassifier,
     ComplexityConfig,
     ComplexityLevel,
     ComplexityResult,
+    ModelTier,
+    ModelTierConfig,
+    RoutingDecision,
+    TierRoutingPolicy,
 )
 
 try:
@@ -43,10 +51,18 @@ __all__ = [
     "LLMResponse",
     "LLMStreamChunk",
     "RouterStats",
+    "AUTO_ROUTING_MODEL",
+    "AutoRoutingConfigError",
+    "AutoRoutingError",
+    "AutoRoutingNotConfiguredError",
     "ComplexityClassifier",
     "ComplexityConfig",
     "ComplexityLevel",
     "ComplexityResult",
+    "ModelTier",
+    "ModelTierConfig",
+    "RoutingDecision",
+    "TierRoutingPolicy",
     "GatewayConfig",
     "create_app",
     "cached_llm",

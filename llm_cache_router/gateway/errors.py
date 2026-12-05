@@ -11,6 +11,7 @@ from llm_cache_router.cost.tracker import BudgetExceededError
 from llm_cache_router.embeddings.encoder import EmbeddingError
 from llm_cache_router.gateway.schemas import OpenAIErrorDetail, OpenAIErrorResponse
 from llm_cache_router.providers.base import ProviderError
+from llm_cache_router.routing.tiers import AutoRoutingConfigError, AutoRoutingNotConfiguredError
 from llm_cache_router.strategies.fallback import AllProvidersFailedError
 
 _SECRET_PATTERNS = (
@@ -89,6 +90,32 @@ def register_exception_handlers(app: FastAPI) -> None:
             error_type="invalid_request_error",
             param=param,
             code="invalid_request_error",
+        )
+
+    @app.exception_handler(AutoRoutingNotConfiguredError)
+    async def _auto_routing_not_configured_handler(
+        request: Request, exc: AutoRoutingNotConfiguredError
+    ) -> JSONResponse:
+        del request
+        return openai_error_response(
+            status_code=400,
+            message=sanitize_error_message(str(exc), _router_secrets(app)),
+            error_type="invalid_request_error",
+            param="model",
+            code="auto_routing_not_configured",
+        )
+
+    @app.exception_handler(AutoRoutingConfigError)
+    async def _auto_routing_config_error_handler(
+        request: Request, exc: AutoRoutingConfigError
+    ) -> JSONResponse:
+        del request
+        return openai_error_response(
+            status_code=400,
+            message=sanitize_error_message(str(exc), _router_secrets(app)),
+            error_type="invalid_request_error",
+            param="model",
+            code="auto_routing_invalid_config",
         )
 
     @app.exception_handler(ValueError)

@@ -27,6 +27,14 @@ from llm_cache_router.models import (
 from llm_cache_router.providers.base import LLMProvider, ProviderConfig
 from llm_cache_router.providers.registry import get_provider_class
 from llm_cache_router.retry import RetryConfig
+from llm_cache_router.routing.complexity import ComplexityClassifier, ComplexityConfig
+from llm_cache_router.routing.tiers import (
+    AUTO_ROUTING_MODEL,
+    AutoRoutingNotConfiguredError,
+    ModelTierConfig,
+    RoutingDecision,
+    TierRoutingPolicy,
+)
 from llm_cache_router.strategies.cheapest import CheapestFirstStrategy
 from llm_cache_router.strategies.fallback import FallbackChainStrategy
 from llm_cache_router.strategies.fastest import FastestFirstStrategy
@@ -43,6 +51,8 @@ class LLMRouter:
         strategy: RoutingStrategy = RoutingStrategy.CHEAPEST_FIRST,
         budget: dict | None = None,
         fallback_chain: list[str] | None = None,
+        model_tiers: ModelTierConfig | None = None,
+        complexity_config: ComplexityConfig | None = None,
     ) -> None:
         self._provider_settings = providers
         self._cache_config = cache or CacheConfig()
@@ -50,6 +60,17 @@ class LLMRouter:
         self._model_to_provider_names = self._build_model_index(providers)
         self._cache: CacheBackend = self._build_cache(self._cache_config)
         self._cost_tracker = CostTracker(budget=budget)
+        self._model_tiers = model_tiers
+        self._complexity_config = complexity_config
+        self._tier_policy: TierRoutingPolicy | None = (
+            TierRoutingPolicy(
+                model_tiers,
+                classifier=ComplexityClassifier(complexity_config),
+                providers=providers,
+            )
+            if model_tiers is not None
+            else None
+        )
 
         self._strategy_type = strategy
         self._cheapest = CheapestFirstStrategy()
@@ -80,6 +101,14 @@ class LLMRouter:
         del exc_type, exc_val, exc_tb
         await self.close()
 
+    @property
+    def auto_routing_enabled(self) -> bool:
+        return self._tier_policy is not None
+
+    @property
+    def tier_policy(self) -> TierRoutingPolicy | None:
+        return self._tier_policy
+
     async def complete(
         self,
         messages: list[Message],
@@ -102,8 +131,14 @@ class LLMRouter:
     ) -> LLMResponse:
         await self._increment_total_requests()
 
-        eligibility = self._evaluate_cache(
+        target_model, target_provider, routing_decision = self._resolve_request_target(
+            messages=messages,
             model=model,
+        )
+
+        eligibility = self._evaluate_cache(
+            model=target_model,
+            provider_override=target_provider,
             temperature=temperature,
             max_tokens=max_tokens,
             max_completion_tokens=max_completion_tokens,
@@ -122,7 +157,7 @@ class LLMRouter:
         if eligibility.cacheable:
             cache_entry, similarity = await self._cache.get(
                 messages,
-                model=model,
+                model=target_model,
                 request_fingerprint=eligibility.fingerprint,
             )
             if cache_entry is not None:
@@ -130,6 +165,7 @@ class LLMRouter:
                 cached = cache_entry.response.model_copy(deep=True)
                 cached.cache_hit = True
                 cached.cache_similarity = similarity
+                cached.routing_decision = routing_decision
                 return cached
             await self._record_cache_miss()
         else:
@@ -151,11 +187,20 @@ class LLMRouter:
             extra_params=extra_params,
         )
 
-        if self._strategy_type == RoutingStrategy.FALLBACK_CHAIN:
+        if routing_decision is not None:
+            response = await self._call_provider(
+                provider_model_key=routing_decision.provider_model_key,
+                model=target_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=effective_max_tokens,
+                extra_kwargs=extra_call_kwargs,
+            )
+        elif self._strategy_type == RoutingStrategy.FALLBACK_CHAIN:
             response = await self._fallback.execute(
                 lambda pm: self._call_provider(
                     provider_model_key=pm,
-                    model=model,
+                    model=target_model,
                     messages=messages,
                     temperature=temperature,
                     max_tokens=effective_max_tokens,
@@ -163,10 +208,10 @@ class LLMRouter:
                 )
             )
         else:
-            provider_model_key = await self._select_provider_model(model=model)
+            provider_model_key = await self._select_provider_model(model=target_model)
             response = await self._call_provider(
                 provider_model_key=provider_model_key,
-                model=model,
+                model=target_model,
                 messages=messages,
                 temperature=temperature,
                 max_tokens=effective_max_tokens,
@@ -174,6 +219,7 @@ class LLMRouter:
             )
 
         response.cache_hit = False
+        response.routing_decision = routing_decision
         usage = TokenUsage(input_tokens=response.input_tokens, output_tokens=response.output_tokens)
         provider_name, model_name = self._split_provider_model(
             response.provider_used, response.model_used
@@ -186,10 +232,15 @@ class LLMRouter:
             self._fastest.observe(f"{provider_name}/{model_name}", response.latency_ms)
 
         if eligibility.cacheable:
+            response_to_cache = (
+                response.model_copy(update={"routing_decision": None})
+                if response.routing_decision is not None
+                else response
+            )
             await self._cache.set(
                 messages,
-                response,
-                model=model,
+                response_to_cache,
+                model=target_model,
                 request_fingerprint=eligibility.fingerprint,
             )
         return response
@@ -216,8 +267,14 @@ class LLMRouter:
     ) -> AsyncGenerator[LLMStreamChunk, None]:
         await self._increment_total_requests()
 
-        eligibility = self._evaluate_cache(
+        target_model, target_provider, routing_decision = self._resolve_request_target(
+            messages=messages,
             model=model,
+        )
+
+        eligibility = self._evaluate_cache(
+            model=target_model,
+            provider_override=target_provider,
             temperature=temperature,
             max_tokens=max_tokens,
             max_completion_tokens=max_completion_tokens,
@@ -236,7 +293,7 @@ class LLMRouter:
         if eligibility.cacheable:
             cache_entry, similarity = await self._cache.get(
                 messages,
-                model=model,
+                model=target_model,
                 request_fingerprint=eligibility.fingerprint,
             )
             if cache_entry is not None:
@@ -249,6 +306,7 @@ class LLMRouter:
                     cache_hit=True,
                     cache_similarity=similarity,
                     cost_usd=0.0,
+                    routing_decision=routing_decision,
                 )
                 return
             await self._record_cache_miss()
@@ -271,21 +329,41 @@ class LLMRouter:
             extra_params=extra_params,
         )
 
+        if routing_decision is not None:
+            provider_name = routing_decision.selected_provider
+            model_name = routing_decision.resolved_model
+            provider = self._providers[provider_name]
+            async for chunk in self._stream_from_provider(
+                provider=provider,
+                provider_name=provider_name,
+                model_name=model_name,
+                cache_model=target_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=effective_max_tokens,
+                cache_fingerprint=eligibility.fingerprint,
+                should_cache=eligibility.cacheable,
+                extra_kwargs=extra_call_kwargs,
+                routing_decision=routing_decision,
+            ):
+                yield chunk
+            return
+
         if self._strategy_type == RoutingStrategy.FALLBACK_CHAIN:
             last_exc: Exception | None = None
             for provider_model_key in self._fallback.chain:
                 provider_name, model_name = self._split_provider_model(
-                    provider_model_key, fallback_model=model
+                    provider_model_key, fallback_model=target_model
                 )
-                provider = self._providers.get(provider_name)
-                if provider is None:
+                fallback_provider = self._providers.get(provider_name)
+                if fallback_provider is None:
                     continue
                 try:
                     async for chunk in self._stream_from_provider(
-                        provider=provider,
+                        provider=fallback_provider,
                         provider_name=provider_name,
                         model_name=model_name,
-                        cache_model=model,
+                        cache_model=target_model,
                         messages=messages,
                         temperature=temperature,
                         max_tokens=effective_max_tokens,
@@ -303,16 +381,16 @@ class LLMRouter:
                 raise last_exc
             raise RuntimeError("No available providers in fallback chain")
 
-        provider_model_key = await self._select_provider_model(model=model)
+        provider_model_key = await self._select_provider_model(model=target_model)
         provider_name, model_name = self._split_provider_model(
-            provider_model_key, fallback_model=model
+            provider_model_key, fallback_model=target_model
         )
         provider = self._providers[provider_name]
         async for chunk in self._stream_from_provider(
             provider=provider,
             provider_name=provider_name,
             model_name=model_name,
-            cache_model=model,
+            cache_model=target_model,
             messages=messages,
             temperature=temperature,
             max_tokens=effective_max_tokens,
@@ -322,7 +400,7 @@ class LLMRouter:
         ):
             yield chunk
 
-    def configured_models(self) -> list[dict[str, str]]:
+    def configured_models(self, *, include_virtual: bool = True) -> list[dict[str, str]]:
         """Return configured provider/model pairs without exposing credentials."""
         models: list[dict[str, str]] = []
         seen: set[str] = set()
@@ -333,6 +411,8 @@ class LLMRouter:
                     continue
                 seen.add(model_id)
                 models.append({"id": model_id, "owned_by": str(provider_name)})
+        if include_virtual and self._tier_policy is not None and AUTO_ROUTING_MODEL not in seen:
+            models.append({"id": AUTO_ROUTING_MODEL, "owned_by": "inferroute"})
         return models
 
     async def readiness_status(self) -> dict[str, Any]:
@@ -360,7 +440,7 @@ class LLMRouter:
             "cache_ready": cache_ready,
             "cache_detail": cache_detail,
             "providers_configured": len(self._providers),
-            "models_available": len(self.configured_models()),
+            "models_available": len(self.configured_models(include_virtual=False)),
         }
 
     def stats(self) -> RouterStats:
@@ -532,7 +612,23 @@ class LLMRouter:
             return self._fastest.select(provider_models)
         return provider_models[0]
 
-    def _cache_provider_scope(self, model: str) -> str:
+    def _resolve_request_target(
+        self, *, messages: list[Message], model: str
+    ) -> tuple[str, str | None, RoutingDecision | None]:
+        if model != AUTO_ROUTING_MODEL:
+            return model, None, None
+        if self._tier_policy is None:
+            raise AutoRoutingNotConfiguredError(
+                "Model 'inferroute/auto' requested, but automatic model tier routing is not "
+                "configured. Configure model_tiers or set INFERROUTE_SIMPLE_MODEL, "
+                "INFERROUTE_MODERATE_MODEL, and INFERROUTE_COMPLEX_MODEL."
+            )
+        decision = self._tier_policy.decide(messages, requested_model=model)
+        return decision.resolved_model, decision.selected_provider, decision
+
+    def _cache_provider_scope(self, model: str, *, provider_override: str | None = None) -> str:
+        if provider_override is not None:
+            return provider_override
         if self._strategy_type == RoutingStrategy.FALLBACK_CHAIN:
             return f"fallback:{','.join(self._fallback.chain)}"
         if "/" in model:
@@ -549,6 +645,7 @@ class LLMRouter:
         self,
         *,
         model: str,
+        provider_override: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
         max_completion_tokens: int | None = None,
@@ -566,7 +663,7 @@ class LLMRouter:
     ) -> CacheEligibility:
         return evaluate_cache_eligibility(
             model=model,
-            provider=self._cache_provider_scope(model),
+            provider=self._cache_provider_scope(model, provider_override=provider_override),
             temperature=temperature,
             max_tokens=max_tokens,
             max_completion_tokens=max_completion_tokens,
@@ -711,6 +808,7 @@ class LLMRouter:
         cache_fingerprint: str | None = None,
         should_cache: bool = True,
         extra_kwargs: dict[str, Any] | None = None,
+        routing_decision: RoutingDecision | None = None,
     ) -> AsyncGenerator[LLMStreamChunk, None]:
         started = time.perf_counter()
         full_content = ""
@@ -727,6 +825,7 @@ class LLMRouter:
         ):
             chunk.provider_used = provider_name
             chunk.model_used = model_name
+            chunk.routing_decision = routing_decision
             full_content += chunk.delta
             if chunk.input_tokens is not None:
                 last_input_tokens = chunk.input_tokens
@@ -779,6 +878,7 @@ class LLMRouter:
                 input_tokens=last_input_tokens,
                 output_tokens=last_output_tokens,
                 cost_usd=full_response.cost_usd,
+                routing_decision=routing_decision,
             )
 
     async def _record_usage(

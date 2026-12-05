@@ -30,6 +30,7 @@
 - [Multimodal Messages & Cache Keys](#multimodal-messages--cache-keys)
 - [Budget and Cost Tracking](#budget-and-cost-tracking)
 - [Complexity Classification (Phase 2A)](#complexity-classification-phase-2a)
+- [Intelligent Multi-Tier Model Routing (Phase 2B)](#intelligent-multi-tier-model-routing-phase-2b)
 - [OpenAI-Compatible Gateway (InferRoute)](#openai-compatible-gateway-inferroute)
 - [FastAPI Integration](#fastapi-integration)
 - [Async Context Manager](#async-context-manager)
@@ -416,13 +417,14 @@ Key environment variables (see [.env.example](.env.example)):
 | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODELS` | — | Custom OpenAI-compatible upstream (e.g. vLLM, OpenRouter) |
 | `CACHE_BACKEND`, `CACHE_THRESHOLD`, `CACHE_TTL`, `CACHE_KEY_VERSION`, `CACHE_EXACT_MATCH` | `memory`, `0.92`, `3600`, `v1`, `false` | Semantic cache settings |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`, `ALLOW_HASH_FALLBACK` | `all-MiniLM-L6-v2`, auto, `false` | Embedding encoder settings |
-| `ROUTING_STRATEGY`, `FALLBACK_CHAIN` | `cheapest_first`, — | Supported core routing strategies |
+| `ROUTING_STRATEGY`, `FALLBACK_CHAIN` | `cheapest_first`, — | Supported core routing strategies for explicit model requests |
+| `INFERROUTE_SIMPLE_MODEL`, `INFERROUTE_MODERATE_MODEL`, `INFERROUTE_COMPLEX_MODEL` | — | Optional `<provider>/<model>` targets enabling `inferroute/auto` tier routing (all three required together) |
 | `DAILY_BUDGET_USD`, `MONTHLY_BUDGET_USD` | — | Post-call spend accounting limits |
 
 ### Endpoints
 
-- `POST /v1/chat/completions` — OpenAI-compatible chat completions (non-streaming `chat.completion` and SSE `chat.completion.chunk` + `data: [DONE]`). Emits `X-InferRoute-Cache-Hit`, `X-InferRoute-Provider`, and `X-InferRoute-Cost-USD` (when known) diagnostic headers.
-- `GET /v1/models` — Lists configured models without exposing provider credentials.
+- `POST /v1/chat/completions` — OpenAI-compatible chat completions (non-streaming `chat.completion` and SSE `chat.completion.chunk` + `data: [DONE]`). Emits `X-InferRoute-Cache-Hit`, `X-InferRoute-Provider`, `X-InferRoute-Cost-USD`, `X-InferRoute-Requested-Model`, `X-InferRoute-Selected-Model`, plus `X-InferRoute-Complexity-Level`, `X-InferRoute-Complexity-Score`, and `X-InferRoute-Selected-Tier` when `model="inferroute/auto"` is used.
+- `GET /v1/models` — Lists configured concrete models (plus the `inferroute/auto` virtual alias when tier routing is configured) without exposing provider credentials.
 - `GET /health` — Returns liveness and cache/provider readiness (`503` if degraded).
 - `GET /metrics` — Prometheus metrics endpoint (enabled by default).
 
@@ -546,14 +548,14 @@ Adding a new provider = subclass `LLMProvider`, then call `register_provider("na
 llm_cache_router/
   cache/          # memory (FAISS) / redis / qdrant backends
   providers/      # openai, anthropic, gemini, ollama, minimax, qwen
-  routing/        # deterministic query complexity classifier (Phase 2A)
+  routing/        # complexity classifier (Phase 2A) & tier routing policy (Phase 2B)
   strategies/     # cheapest, fastest, fallback
   embeddings/     # SentenceEncoder, HashingEncoder
   cost/           # CostTracker with daily/monthly budgets
   gateway/        # OpenAI-compatible FastAPI gateway (/v1/chat/completions, /v1/models, /health)
   middleware/     # FastAPI middleware
   observability/  # Prometheus metrics
-  models.py       # Pydantic models (Message, LLMResponse, CacheEntry, ...)
+  models.py       # Pydantic models (Message, LLMResponse, RoutingDecision, ...)
   router.py       # LLMRouter — public entrypoint
   retry.py        # RetryConfig + exponential backoff
   warmup.py       # async warmup helper
@@ -564,6 +566,14 @@ llm_cache_router/
 `ComplexityClassifier` (`llm_cache_router.routing`) classifies chat requests deterministically and offline into `simple` (`0–30`), `moderate` (`31–65`), or `complex` (`66–100`) with bounded scores and explainable `reasons` across length/context, code, reasoning, constraint, and task signals.
 
 See [docs/complexity-classification.md](docs/complexity-classification.md) for the scoring methodology, threshold configuration, limitations, and Phase 2B integration plan.
+
+## Intelligent Multi-Tier Model Routing (Phase 2B)
+
+Request `model="inferroute/auto"` (virtual alias) via `LLMRouter` or `POST /v1/chat/completions` to route queries deterministically from `ComplexityLevel` (`simple`, `moderate`, `complex`) to explicit `<provider>/<model>` targets configured via `ModelTierConfig` or `INFERROUTE_SIMPLE_MODEL`, `INFERROUTE_MODERATE_MODEL`, and `INFERROUTE_COMPLEX_MODEL`.
+
+- Complexity classification runs **before** semantic cache lookup so cache fingerprints and keys isolate responses by resolved `(provider, model)` target.
+- Explicit model names (e.g., `model="gpt-4o-mini"`) bypass complexity classification completely and preserve existing routing strategy behavior.
+- See [docs/tier-routing.md](docs/tier-routing.md) for configuration, Python & JavaScript examples, diagnostic headers, cache interaction, and validation details.
 
 ## Development
 

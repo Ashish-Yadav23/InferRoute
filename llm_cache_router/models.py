@@ -5,6 +5,8 @@ from typing import Any, TypeAlias
 
 from pydantic import BaseModel, Field
 
+from llm_cache_router.routing.tiers import RoutingDecision
+
 # OpenAI/Anthropic multimodal: content может быть str или list блоков
 Message: TypeAlias = dict[str, Any]
 
@@ -71,6 +73,7 @@ class LLMResponse(BaseModel):
     cost_usd: float = 0.0
     latency_ms: int = 0
     raw: dict[str, Any] | None = None
+    routing_decision: RoutingDecision | None = None
 
 
 class LLMStreamChunk(BaseModel):
@@ -84,6 +87,7 @@ class LLMStreamChunk(BaseModel):
     cost_usd: float | None = None
     cache_hit: bool = False
     cache_similarity: float | None = None
+    routing_decision: RoutingDecision | None = None
 
 
 class ModelUsageStat(BaseModel):
