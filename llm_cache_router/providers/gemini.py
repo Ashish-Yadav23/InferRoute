@@ -137,6 +137,7 @@ class GeminiProvider(LLMProvider):
                 model_used=model,
                 input_tokens=usage.get("promptTokenCount", 0),
                 output_tokens=usage.get("candidatesTokenCount", 0),
+                cached_input_tokens=int(usage.get("cachedContentTokenCount", 0) or 0),
                 latency_ms=latency_ms,
                 raw=data,
             )
@@ -158,6 +159,7 @@ class GeminiProvider(LLMProvider):
         url = f"{self._base_url}/models/{model}:streamGenerateContent?alt=sse"
         input_tokens = 0
         output_tokens = 0
+        cached_input_tokens = 0
         final_emitted = False
         async with self._client.stream(
             "POST", url, headers=self._auth_headers, json=payload
@@ -177,6 +179,9 @@ class GeminiProvider(LLMProvider):
                 if usage:
                     input_tokens = int(usage.get("promptTokenCount", input_tokens))
                     output_tokens = int(usage.get("candidatesTokenCount", output_tokens))
+                    cached_input_tokens = int(
+                        usage.get("cachedContentTokenCount", cached_input_tokens) or 0
+                    )
 
                 prompt_feedback = data.get("promptFeedback") or {}
                 block_reason = prompt_feedback.get("blockReason")
@@ -212,6 +217,7 @@ class GeminiProvider(LLMProvider):
                     is_final=is_final,
                     input_tokens=input_tokens if is_final else None,
                     output_tokens=output_tokens if is_final else None,
+                    cached_input_tokens=cached_input_tokens if is_final else None,
                 )
 
         if not final_emitted:
@@ -222,6 +228,7 @@ class GeminiProvider(LLMProvider):
                 is_final=True,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_input_tokens=cached_input_tokens,
             )
 
 

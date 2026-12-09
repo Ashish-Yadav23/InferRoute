@@ -31,6 +31,7 @@
 - [Budget and Cost Tracking](#budget-and-cost-tracking)
 - [Complexity Classification (Phase 2A)](#complexity-classification-phase-2a)
 - [Intelligent Multi-Tier Model Routing (Phase 2B)](#intelligent-multi-tier-model-routing-phase-2b)
+- [Cost-Aware Routing, Pricing & Fallback (Phase 2C)](#cost-aware-routing-pricing--fallback-phase-2c)
 - [OpenAI-Compatible Gateway (InferRoute)](#openai-compatible-gateway-inferroute)
 - [FastAPI Integration](#fastapi-integration)
 - [Async Context Manager](#async-context-manager)
@@ -419,11 +420,13 @@ Key environment variables (see [.env.example](.env.example)):
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`, `ALLOW_HASH_FALLBACK` | `all-MiniLM-L6-v2`, auto, `false` | Embedding encoder settings |
 | `ROUTING_STRATEGY`, `FALLBACK_CHAIN` | `cheapest_first`, — | Supported core routing strategies for explicit model requests |
 | `INFERROUTE_SIMPLE_MODEL`, `INFERROUTE_MODERATE_MODEL`, `INFERROUTE_COMPLEX_MODEL` | — | Optional `<provider>/<model>` targets enabling `inferroute/auto` tier routing (all three required together) |
-| `DAILY_BUDGET_USD`, `MONTHLY_BUDGET_USD` | — | Post-call spend accounting limits |
+| `INFERROUTE_SIMPLE_FALLBACK_MODELS`, `INFERROUTE_MODERATE_FALLBACK_MODELS`, `INFERROUTE_COMPLEX_FALLBACK_MODELS` | `""` | Optional comma-separated same-tier `<provider>/<model>` fallback candidates |
+| `INFERROUTE_SELECTION_POLICY`, `INFERROUTE_UNKNOWN_PRICING_POLICY` | `primary`, `prefer_primary` | Phase 2C candidate selection (`primary`, `primary_first`, `lowest_estimated_cost`) and unknown-pricing behavior (`prefer_primary`, `exclude_unknown`, `error_on_unknown`) |
+| `DAILY_BUDGET_USD`, `MONTHLY_BUDGET_USD` | — | Post-call spend accounting limits (in-process) |
 
 ### Endpoints
 
-- `POST /v1/chat/completions` — OpenAI-compatible chat completions (non-streaming `chat.completion` and SSE `chat.completion.chunk` + `data: [DONE]`). Emits `X-InferRoute-Cache-Hit`, `X-InferRoute-Provider`, `X-InferRoute-Cost-USD`, `X-InferRoute-Requested-Model`, `X-InferRoute-Selected-Model`, plus `X-InferRoute-Complexity-Level`, `X-InferRoute-Complexity-Score`, and `X-InferRoute-Selected-Tier` when `model="inferroute/auto"` is used.
+- `POST /v1/chat/completions` — OpenAI-compatible chat completions (non-streaming `chat.completion` and SSE `chat.completion.chunk` + `data: [DONE]`). Emits `X-InferRoute-Cache-Hit`, `X-InferRoute-Provider`, `X-InferRoute-Cost-USD`, `X-InferRoute-Requested-Model`, `X-InferRoute-Selected-Model`, plus `X-InferRoute-Complexity-Level`, `X-InferRoute-Complexity-Score`, `X-InferRoute-Selected-Tier`, `X-InferRoute-Selection-Policy`, `X-InferRoute-Pricing-Status`, `X-InferRoute-Fallback-Used`, and `X-InferRoute-Estimated-Cost-USD` (when pricing is known) for `model="inferroute/auto"`.
 - `GET /v1/models` — Lists configured concrete models (plus the `inferroute/auto` virtual alias when tier routing is configured) without exposing provider credentials.
 - `GET /health` — Returns liveness and cache/provider readiness (`503` if degraded).
 - `GET /metrics` — Prometheus metrics endpoint (enabled by default).
@@ -548,10 +551,11 @@ Adding a new provider = subclass `LLMProvider`, then call `register_provider("na
 llm_cache_router/
   cache/          # memory (FAISS) / redis / qdrant backends
   providers/      # openai, anthropic, gemini, ollama, minimax, qwen
-  routing/        # complexity classifier (Phase 2A) & tier routing policy (Phase 2B)
+  pricing/        # ModelPricing catalog, freshness & trusted refresh
+  routing/        # complexity classifier (2A), tier routing & cost selection (2B/2C)
   strategies/     # cheapest, fastest, fallback
   embeddings/     # SentenceEncoder, HashingEncoder
-  cost/           # CostTracker with daily/monthly budgets
+  cost/           # RequestCostEstimator & CostTracker (actual + failed-attempt spend)
   gateway/        # OpenAI-compatible FastAPI gateway (/v1/chat/completions, /v1/models, /health)
   middleware/     # FastAPI middleware
   observability/  # Prometheus metrics
@@ -574,6 +578,13 @@ Request `model="inferroute/auto"` (virtual alias) via `LLMRouter` or `POST /v1/c
 - Complexity classification runs **before** semantic cache lookup so cache fingerprints and keys isolate responses by resolved `(provider, model)` target.
 - Explicit model names (e.g., `model="gpt-4o-mini"`) bypass complexity classification completely and preserve existing routing strategy behavior.
 - See [docs/tier-routing.md](docs/tier-routing.md) for configuration, Python & JavaScript examples, diagnostic headers, cache interaction, and validation details.
+
+## Cost-Aware Routing, Pricing & Fallback (Phase 2C)
+
+- `PricingManager` (`llm_cache_router.pricing`) maintains a USD pricing catalog distinguishing verified free models (e.g. `ollama/llama3.2`) from unknown pricing (`get_model_pricing() -> None`), enforcing HTTPS trusted-URL refresh and atomic validation.
+- `RequestCostEstimator` (`llm_cache_router.cost`) computes pre-call approximate token and cost estimates (clamping expected output tokens to request limits, accounting for cached-input discounts without double counting, and returning `None` when pricing is unknown).
+- `TierRoutingPolicy` and `LLMRouter` support `primary`, `primary_first`, and `lowest_estimated_cost` selection within the resolved complexity tier plus safe same-tier fallback, failed-attempt cost tracking, and `X-InferRoute-*` cost/fallback observability headers.
+- See [docs/cost-aware-routing.md](docs/cost-aware-routing.md) for policy semantics, fallback safety, header rules, and known limitations.
 
 ## Development
 

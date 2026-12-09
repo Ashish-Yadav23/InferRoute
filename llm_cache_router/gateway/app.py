@@ -111,6 +111,15 @@ def _diagnostic_headers(
         headers["X-InferRoute-Complexity-Level"] = routing_decision.complexity_level.value
         headers["X-InferRoute-Complexity-Score"] = str(routing_decision.complexity_score)
         headers["X-InferRoute-Selected-Tier"] = routing_decision.selected_tier.value
+        headers["X-InferRoute-Selection-Policy"] = routing_decision.selection_policy.value
+        headers["X-InferRoute-Pricing-Status"] = routing_decision.pricing_status
+        headers["X-InferRoute-Fallback-Used"] = (
+            "true" if routing_decision.fallback_used else "false"
+        )
+        if routing_decision.selected_estimated_cost_usd is not None:
+            headers["X-InferRoute-Estimated-Cost-USD"] = (
+                f"{routing_decision.selected_estimated_cost_usd:.6f}"
+            )
     else:
         if requested_model:
             headers["X-InferRoute-Requested-Model"] = requested_model

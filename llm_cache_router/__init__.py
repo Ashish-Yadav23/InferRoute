@@ -11,6 +11,7 @@ from llm_cache_router.routing import (
     AutoRoutingConfigError,
     AutoRoutingError,
     AutoRoutingNotConfiguredError,
+    CandidateCostEstimate,
     ComplexityClassifier,
     ComplexityConfig,
     ComplexityLevel,
@@ -19,6 +20,8 @@ from llm_cache_router.routing import (
     ModelTierConfig,
     RoutingDecision,
     TierRoutingPolicy,
+    TierSelectionPolicy,
+    UnknownPricingPolicy,
 )
 
 try:
@@ -55,6 +58,7 @@ __all__ = [
     "AutoRoutingConfigError",
     "AutoRoutingError",
     "AutoRoutingNotConfiguredError",
+    "CandidateCostEstimate",
     "ComplexityClassifier",
     "ComplexityConfig",
     "ComplexityLevel",
@@ -63,6 +67,8 @@ __all__ = [
     "ModelTierConfig",
     "RoutingDecision",
     "TierRoutingPolicy",
+    "TierSelectionPolicy",
+    "UnknownPricingPolicy",
     "GatewayConfig",
     "create_app",
     "cached_llm",
