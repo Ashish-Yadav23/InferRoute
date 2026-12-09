@@ -9,7 +9,7 @@ from typing import NoReturn
 
 import httpx
 
-from llm_cache_router.models import LLMResponse, LLMStreamChunk, Message
+from llm_cache_router.models import LLMResponse, LLMStreamChunk, Message, TokenUsage
 from llm_cache_router.retry import RetryConfig
 
 
@@ -30,11 +30,13 @@ class ProviderError(RuntimeError):
         status_code: int | None = None,
         retry_after: float | None = None,
         retryable: bool | None = None,
+        usage: TokenUsage | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
         self.retryable = retryable
+        self.usage = usage
 
 
 def parse_retry_after(headers: httpx.Headers) -> float | None:

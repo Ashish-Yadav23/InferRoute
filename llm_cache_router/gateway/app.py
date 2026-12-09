@@ -32,6 +32,7 @@ from llm_cache_router.middleware.fastapi import (
 )
 from llm_cache_router.models import LLMResponse, LLMStreamChunk, Message
 from llm_cache_router.router import LLMRouter
+from llm_cache_router.routing.tiers import RoutingDecision
 
 _GATEWAY_VERSION = "0.3.2"
 
@@ -91,6 +92,9 @@ def _diagnostic_headers(
     provider_used: str | None,
     cost_usd: float | None = None,
     cache_similarity: float | None = None,
+    requested_model: str | None = None,
+    selected_model: str | None = None,
+    routing_decision: RoutingDecision | None = None,
 ) -> dict[str, str]:
     headers: dict[str, str] = {
         "X-InferRoute-Cache-Hit": "true" if cache_hit else "false",
@@ -101,6 +105,26 @@ def _diagnostic_headers(
         headers["X-InferRoute-Cost-USD"] = f"{cost_usd:.6f}"
     if cache_hit and cache_similarity is not None:
         headers["X-InferRoute-Cache-Similarity"] = f"{cache_similarity:.4f}"
+    if routing_decision is not None:
+        headers["X-InferRoute-Requested-Model"] = routing_decision.requested_model
+        headers["X-InferRoute-Selected-Model"] = routing_decision.resolved_model
+        headers["X-InferRoute-Complexity-Level"] = routing_decision.complexity_level.value
+        headers["X-InferRoute-Complexity-Score"] = str(routing_decision.complexity_score)
+        headers["X-InferRoute-Selected-Tier"] = routing_decision.selected_tier.value
+        headers["X-InferRoute-Selection-Policy"] = routing_decision.selection_policy.value
+        headers["X-InferRoute-Pricing-Status"] = routing_decision.pricing_status
+        headers["X-InferRoute-Fallback-Used"] = (
+            "true" if routing_decision.fallback_used else "false"
+        )
+        if routing_decision.selected_estimated_cost_usd is not None:
+            headers["X-InferRoute-Estimated-Cost-USD"] = (
+                f"{routing_decision.selected_estimated_cost_usd:.6f}"
+            )
+    else:
+        if requested_model:
+            headers["X-InferRoute-Requested-Model"] = requested_model
+        if selected_model:
+            headers["X-InferRoute-Selected-Model"] = selected_model
     return headers
 
 
@@ -116,6 +140,8 @@ def _router_from_input(
         strategy=cfg.strategy,
         budget=cfg.budget,
         fallback_chain=cfg.fallback_chain,
+        model_tiers=cfg.model_tiers,
+        complexity_config=cfg.complexity,
     )
     return router, True
 
@@ -209,6 +235,9 @@ def create_app(
                 provider_used=llm_response.provider_used,
                 cost_usd=request_cost,
                 cache_similarity=llm_response.cache_similarity,
+                requested_model=request.model,
+                selected_model=llm_response.model_used or request.model,
+                routing_decision=llm_response.routing_decision,
             )
             return JSONResponse(
                 status_code=200,
@@ -260,6 +289,9 @@ def create_app(
                 provider_used=first_chunk.provider_used if first_chunk else None,
                 cost_usd=(0.0 if first_chunk and first_chunk.cache_hit else None),
                 cache_similarity=first_chunk.cache_similarity if first_chunk else None,
+                requested_model=request.model,
+                selected_model=response_model_name,
+                routing_decision=first_chunk.routing_decision if first_chunk else None,
             ),
         }
 

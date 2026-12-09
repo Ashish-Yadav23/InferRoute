@@ -4,10 +4,12 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from llm_cache_router.models import CacheConfig, RoutingStrategy
 from llm_cache_router.router import LLMRouter, ProviderSettings
+from llm_cache_router.routing.complexity import ComplexityConfig
+from llm_cache_router.routing.tiers import ModelTierConfig, optional_model_tiers_from_env
 
 
 def _split_csv(value: str | None) -> list[str]:
@@ -32,6 +34,14 @@ class GatewayConfig(BaseModel):
     strategy: RoutingStrategy = RoutingStrategy.CHEAPEST_FIRST
     fallback_chain: list[str] | None = None
     budget: dict[str, float] | None = None
+    model_tiers: ModelTierConfig | None = None
+    complexity: ComplexityConfig | None = None
+
+    @model_validator(mode="after")
+    def _validate_model_tiers(self) -> GatewayConfig:
+        if self.model_tiers is not None:
+            self.model_tiers.validate_against_providers(self.providers)
+        return self
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> GatewayConfig:
@@ -121,6 +131,7 @@ class GatewayConfig(BaseModel):
         strategy_raw = source.get("ROUTING_STRATEGY", RoutingStrategy.CHEAPEST_FIRST.value).strip()
         strategy = RoutingStrategy(strategy_raw)
         fallback_chain = _split_csv(source.get("FALLBACK_CHAIN")) or None
+        model_tiers = optional_model_tiers_from_env(source)
 
         return cls(
             host=source.get("INFERROUTE_HOST", "127.0.0.1").strip() or "127.0.0.1",
@@ -130,6 +141,7 @@ class GatewayConfig(BaseModel):
             strategy=strategy,
             fallback_chain=fallback_chain,
             budget=budget or None,
+            model_tiers=model_tiers,
         )
 
 
@@ -142,4 +154,6 @@ def build_router_from_env(env: Mapping[str, str] | None = None) -> LLMRouter:
         strategy=cfg.strategy,
         budget=cfg.budget,
         fallback_chain=cfg.fallback_chain,
+        model_tiers=cfg.model_tiers,
+        complexity_config=cfg.complexity,
     )

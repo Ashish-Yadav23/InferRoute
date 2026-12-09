@@ -1,7 +1,46 @@
 {
   "_meta": {
-    "updated_at": "2026-04-21",
+    "updated_at": "2026-12-09",
     "source": "https://raw.githubusercontent.com/svalench/llm-cache-router/main/llm_cache_router/pricing/pricing.json"
+  },
+  "_catalog": {
+    "openai/gpt-4o": {
+      "cached_input": 1.25,
+      "currency": "USD",
+      "source_url": "https://openai.com/api/pricing/",
+      "effective_date": "2024-10-01",
+      "last_verified_at": "2026-12-09",
+      "verified_free": false
+    },
+    "openai/gpt-4o-mini": {
+      "cached_input": 0.075,
+      "currency": "USD",
+      "source_url": "https://openai.com/api/pricing/",
+      "effective_date": "2024-10-01",
+      "last_verified_at": "2026-12-09",
+      "verified_free": false
+    },
+    "anthropic/claude-3-5-sonnet": {
+      "currency": "USD",
+      "source_url": "https://www.anthropic.com/pricing",
+      "effective_date": "2024-06-20",
+      "last_verified_at": "2026-12-09",
+      "verified_free": false
+    },
+    "anthropic/claude-haiku": {
+      "currency": "USD",
+      "source_url": "https://www.anthropic.com/pricing",
+      "effective_date": "2024-03-07",
+      "last_verified_at": "2026-12-09",
+      "verified_free": false
+    },
+    "ollama/llama3.2": {
+      "currency": "USD",
+      "source_url": "https://ollama.com/",
+      "effective_date": "2024-09-25",
+      "last_verified_at": "2026-12-09",
+      "verified_free": true
+    }
   },
   "openai/gpt-4o": {
     "input": 2.5,

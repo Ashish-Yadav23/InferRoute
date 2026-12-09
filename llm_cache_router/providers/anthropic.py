@@ -98,6 +98,7 @@ class AnthropicProvider(LLMProvider):
                 model_used=model,
                 input_tokens=usage.get("input_tokens", 0),
                 output_tokens=usage.get("output_tokens", 0),
+                cached_input_tokens=int(usage.get("cache_read_input_tokens", 0) or 0),
                 latency_ms=latency_ms,
                 raw=data,
             )
@@ -124,6 +125,7 @@ class AnthropicProvider(LLMProvider):
         )
         input_tokens = 0
         output_tokens = 0
+        cached_input_tokens = 0
         final_emitted = False
         async with self._client.stream(
             "POST",
@@ -150,6 +152,9 @@ class AnthropicProvider(LLMProvider):
                 if event_type == "message_start":
                     usage = data.get("message", {}).get("usage", {})
                     input_tokens = int(usage.get("input_tokens", input_tokens))
+                    cached_input_tokens = int(
+                        usage.get("cache_read_input_tokens", cached_input_tokens) or 0
+                    )
                 elif event_type == "content_block_delta":
                     delta = data.get("delta", {}).get("text", "")
                     if delta:
@@ -171,6 +176,7 @@ class AnthropicProvider(LLMProvider):
                         is_final=True,
                         input_tokens=input_tokens,
                         output_tokens=output_tokens,
+                        cached_input_tokens=cached_input_tokens,
                     )
         if not final_emitted:
             yield LLMStreamChunk(
@@ -180,6 +186,7 @@ class AnthropicProvider(LLMProvider):
                 is_final=True,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_input_tokens=cached_input_tokens,
             )
 
 

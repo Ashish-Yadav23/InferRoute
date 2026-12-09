@@ -5,6 +5,8 @@ from typing import Any, TypeAlias
 
 from pydantic import BaseModel, Field
 
+from llm_cache_router.routing.tiers import RoutingDecision
+
 # OpenAI/Anthropic multimodal: content может быть str или list блоков
 Message: TypeAlias = dict[str, Any]
 
@@ -58,6 +60,7 @@ class CacheConfig(BaseModel):
 class TokenUsage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0
 
 
 class LLMResponse(BaseModel):
@@ -68,9 +71,11 @@ class LLMResponse(BaseModel):
     cache_similarity: float | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0
     cost_usd: float = 0.0
     latency_ms: int = 0
     raw: dict[str, Any] | None = None
+    routing_decision: RoutingDecision | None = None
 
 
 class LLMStreamChunk(BaseModel):
@@ -81,9 +86,11 @@ class LLMStreamChunk(BaseModel):
     finish_reason: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cached_input_tokens: int | None = None
     cost_usd: float | None = None
     cache_hit: bool = False
     cache_similarity: float | None = None
+    routing_decision: RoutingDecision | None = None
 
 
 class ModelUsageStat(BaseModel):
@@ -108,6 +115,7 @@ class RouterStats(BaseModel):
     cache_evictions: int = 0
     total_cost_usd: float
     saved_cost_usd: float
+    failed_attempt_cost_usd: float = 0.0
     provider_usage: dict[str, int] = Field(default_factory=dict)
     daily_spend_usd: float | None = None
     monthly_spend_usd: float | None = None

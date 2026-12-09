@@ -25,6 +25,7 @@ async def iter_openai_sse_chunks(
     """Parse OpenAI-format SSE lines, capturing trailing usage chunks without double-counting."""
     input_tokens = 0
     output_tokens = 0
+    cached_input_tokens = 0
     saw_usage = False
     pending_finish = False
     last_finish_reason: str | None = None
@@ -41,6 +42,9 @@ async def iter_openai_sse_chunks(
         if isinstance(usage, dict) and usage:
             input_tokens = int(usage.get("prompt_tokens", input_tokens))
             output_tokens = int(usage.get("completion_tokens", output_tokens))
+            details = usage.get("prompt_tokens_details")
+            if isinstance(details, dict) and details.get("cached_tokens") is not None:
+                cached_input_tokens = int(details["cached_tokens"])
             saw_usage = True
 
         choices = data.get("choices", [])
@@ -55,6 +59,7 @@ async def iter_openai_sse_chunks(
                     finish_reason=last_finish_reason or "stop",
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    cached_input_tokens=cached_input_tokens,
                 )
             continue
 
@@ -75,6 +80,7 @@ async def iter_openai_sse_chunks(
                 finish_reason=last_finish_reason,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_input_tokens=cached_input_tokens,
             )
             continue
 
@@ -105,6 +111,7 @@ async def iter_openai_sse_chunks(
             finish_reason=last_finish_reason or "stop",
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cached_input_tokens=cached_input_tokens,
         )
 
 
@@ -206,6 +213,10 @@ class OpenAIProvider(LLMProvider):
             data = response.json()
             choice = data["choices"][0]["message"].get("content") or ""
             usage = data.get("usage", {})
+            details = usage.get("prompt_tokens_details") or {}
+            cached_tokens = (
+                int(details.get("cached_tokens", 0) or 0) if isinstance(details, dict) else 0
+            )
             latency_ms = int((time.perf_counter() - started) * 1000)
             return LLMResponse(
                 content=choice,
@@ -213,6 +224,7 @@ class OpenAIProvider(LLMProvider):
                 model_used=model,
                 input_tokens=usage.get("prompt_tokens", 0),
                 output_tokens=usage.get("completion_tokens", 0),
+                cached_input_tokens=cached_tokens,
                 latency_ms=latency_ms,
                 raw=data,
             )
