@@ -38,3 +38,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Generated benchmark outputs (keep datasets and configs tracked)
+benchmarks/reports/

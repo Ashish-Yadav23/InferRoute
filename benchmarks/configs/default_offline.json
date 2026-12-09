@@ -1,0 +1,23 @@
+{
+  "dataset_path": "benchmarks/datasets/default.jsonl",
+  "mode": "offline",
+  "baseline_model": "anthropic/claude-3-5-sonnet",
+  "model_tiers": {
+    "simple_model": "openai/gpt-4o-mini",
+    "simple_fallback_models": ["anthropic/claude-haiku"],
+    "moderate_model": "openai/gpt-4o",
+    "moderate_fallback_models": ["anthropic/claude-3-5-sonnet"],
+    "complex_model": "anthropic/claude-3-5-sonnet",
+    "complex_fallback_models": ["openai/gpt-4o"],
+    "selection_policy": "lowest_estimated_cost",
+    "unknown_pricing_policy": "prefer_primary"
+  },
+  "cache_backend": "memory",
+  "cache_threshold": 0.92,
+  "cache_ttl": 3600,
+  "embedding_model": "hash",
+  "concurrency": 1,
+  "warm_cache": false,
+  "randomize_config_order": true,
+  "seed": 42
+}

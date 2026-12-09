@@ -32,6 +32,7 @@
 - [Complexity Classification (Phase 2A)](#complexity-classification-phase-2a)
 - [Intelligent Multi-Tier Model Routing (Phase 2B)](#intelligent-multi-tier-model-routing-phase-2b)
 - [Cost-Aware Routing, Pricing & Fallback (Phase 2C)](#cost-aware-routing-pricing--fallback-phase-2c)
+- [Benchmarking & Quality Evaluation (Phase 2D)](#benchmarking--quality-evaluation-phase-2d)
 - [OpenAI-Compatible Gateway (InferRoute)](#openai-compatible-gateway-inferroute)
 - [FastAPI Integration](#fastapi-integration)
 - [Async Context Manager](#async-context-manager)
@@ -553,6 +554,7 @@ llm_cache_router/
   providers/      # openai, anthropic, gemini, ollama, minimax, qwen
   pricing/        # ModelPricing catalog, freshness & trusted refresh
   routing/        # complexity classifier (2A), tier routing & cost selection (2B/2C)
+  evaluation/     # 4-config benchmark runner, quality evaluators, SVG/CSV/MD reporting (2D)
   strategies/     # cheapest, fastest, fallback
   embeddings/     # SentenceEncoder, HashingEncoder
   cost/           # RequestCostEstimator & CostTracker (actual + failed-attempt spend)
@@ -585,6 +587,22 @@ Request `model="inferroute/auto"` (virtual alias) via `LLMRouter` or `POST /v1/c
 - `RequestCostEstimator` (`llm_cache_router.cost`) computes pre-call approximate token and cost estimates (clamping expected output tokens to request limits, accounting for cached-input discounts without double counting, and returning `None` when pricing is unknown).
 - `TierRoutingPolicy` and `LLMRouter` support `primary`, `primary_first`, and `lowest_estimated_cost` selection within the resolved complexity tier plus safe same-tier fallback, failed-attempt cost tracking, and `X-InferRoute-*` cost/fallback observability headers.
 - See [docs/cost-aware-routing.md](docs/cost-aware-routing.md) for policy semantics, fallback safety, header rules, and known limitations.
+
+## Benchmarking & Quality Evaluation (Phase 2D)
+
+Evaluate Baseline (`A`), Semantic Cache Only (`B`), Intelligent Routing Only (`C`), and Full InferRoute Optimization (`D`) side-by-side over the versioned benchmark dataset ([`benchmarks/datasets/default.jsonl`](benchmarks/datasets/default.jsonl)):
+
+```bash
+# Offline simulated benchmark (no API keys or network required)
+llm-cache-router eval run --mode offline --config benchmarks/configs/default_offline.json
+
+# View persisted Markdown summary
+llm-cache-router eval report --run-id <RUN_ID>
+```
+
+- Exports `report.json`, `summary.csv`, `requests.csv`, `report.md`, and 7 SVG charts under `benchmarks/reports/<run_id>/`.
+- Live provider execution is disabled by default and requires both `INFERROUTE_ALLOW_LIVE_EVAL=true` and `--live --max-spend-usd ... --max-requests ...`.
+- See [docs/benchmarking.md](docs/benchmarking.md) for dataset design, deterministic/SQL/AST-safe evaluation, metrics, and live safeguards.
 
 ## Development
 
