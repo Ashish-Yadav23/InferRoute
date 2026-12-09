@@ -18,7 +18,6 @@ from llm_cache_router.evaluation.reporting import (
     write_report_bundle,
 )
 from llm_cache_router.evaluation.runner import ENV_ALLOW_LIVE_EVAL, BenchmarkRunner
-from llm_cache_router.gateway.config import GatewayConfig
 from llm_cache_router.routing.tiers import ModelTierConfig
 
 
@@ -77,6 +76,8 @@ def _handle_eval(args: argparse.Namespace) -> None:
         cfg = _load_eval_config(args)
         live_settings = None
         if cfg.mode == BenchmarkMode.LIVE:
+            from llm_cache_router.gateway.config import GatewayConfig
+
             live_settings = GatewayConfig.from_env().providers
         runner = BenchmarkRunner(cfg, live_provider_settings=live_settings)
         report = asyncio.run(runner.run(run_id=args.run_id))
@@ -134,10 +135,18 @@ def main() -> None:
         print("pricing.json synced successfully")
     elif args.command == "serve":
         try:
+            import fastapi  # noqa: F401
+        except ImportError as exc:
+            raise SystemExit(
+                "The FastAPI gateway extra is required for `llm-cache-router serve`. "
+                'Install with: pip install "llm-cache-router[fastapi]" "uvicorn>=0.30"'
+            ) from exc
+        try:
             import uvicorn
         except ImportError as exc:
             raise SystemExit(
-                "uvicorn is required for `llm-cache-router serve`. Install with: pip install uvicorn"
+                "uvicorn is required for `llm-cache-router serve`. "
+                'Install with: pip install "llm-cache-router[fastapi]" "uvicorn>=0.30"'
             ) from exc
         from llm_cache_router.gateway import GatewayConfig, create_app
 

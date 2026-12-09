@@ -1,3 +1,4 @@
+from llm_cache_router.gateway.config import GatewayConfig
 from llm_cache_router.models import (
     CacheConfig,
     LLMResponse,
@@ -25,7 +26,7 @@ from llm_cache_router.routing import (
 )
 
 try:
-    from llm_cache_router.gateway import GatewayConfig, create_app
+    from llm_cache_router.gateway.app import create_app
     from llm_cache_router.middleware.fastapi import (
         add_http_metrics_middleware,
         cached_llm,
@@ -39,7 +40,6 @@ try:
     _FASTAPI_AVAILABLE = True
 except ImportError:
     _FASTAPI_AVAILABLE = False
-    GatewayConfig = None  # type: ignore[misc,assignment]
     create_app = None  # type: ignore[assignment]
     add_http_metrics_middleware = None  # type: ignore[assignment]
     cached_llm = None  # type: ignore[assignment]

@@ -10,18 +10,78 @@ import io
 import json
 import socket
 import sys
+import threading
+from collections.abc import Callable
 from importlib.metadata import distribution
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
+
+
+def _is_loopback_address(address: object) -> bool:
+    return isinstance(address, tuple) and len(address) >= 2 and address[0] in ("127.0.0.1", "::1")
 
 
 def no_network(*args: object, **kwargs: object) -> None:
     raise AssertionError("The installed-package demo must not access the network")
 
 
-socket.socket.connect = no_network
-socket.socket.connect_ex = no_network
-socket.getaddrinfo = no_network
+_original_connect = socket.socket.connect
+_self_pipe_scope = threading.local()
+
+
+def _blocked_connect(sock: socket.socket, address: object) -> None:
+    if getattr(_self_pipe_scope, "active", False) and _is_loopback_address(address):
+        _original_connect(sock, address)
+        return
+    raise AssertionError("The installed-package demo must not access the network")
+
+
+def _wrap_make_self_pipe(original: Callable[[Any], None]) -> Callable[[Any], None]:
+    def _wrapped(loop: Any) -> None:
+        prev = getattr(_self_pipe_scope, "active", False)
+        _self_pipe_scope.active = True
+        try:
+            original(loop)
+        finally:
+            _self_pipe_scope.active = prev
+
+    return _wrapped
+
+
+socket.socket.connect = _blocked_connect  # type: ignore[method-assign]
+socket.socket.connect_ex = no_network  # type: ignore[method-assign]
+socket.getaddrinfo = no_network  # type: ignore[assignment]
+
+if sys.platform == "win32":
+    import asyncio.proactor_events
+    import asyncio.selector_events
+
+    asyncio.proactor_events.BaseProactorEventLoop._make_self_pipe = _wrap_make_self_pipe(  # type: ignore[method-assign]
+        asyncio.proactor_events.BaseProactorEventLoop._make_self_pipe
+    )
+    asyncio.selector_events.BaseSelectorEventLoop._make_self_pipe = _wrap_make_self_pipe(  # type: ignore[method-assign]
+        asyncio.selector_events.BaseSelectorEventLoop._make_self_pipe
+    )
+
+
+def _assert_blocked(fn: Callable[[], object]) -> None:
+    try:
+        fn()
+    except AssertionError:
+        return
+    raise AssertionError("Expected network operation to remain blocked")
+
+
+test_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    _assert_blocked(lambda: test_sock.connect(("93.184.216.34", 443)))
+    _assert_blocked(lambda: test_sock.connect(("127.0.0.1", 6379)))
+    _assert_blocked(lambda: test_sock.connect_ex(("127.0.0.1", 6379)))
+    _assert_blocked(lambda: socket.getaddrinfo("example.com", 443))
+    _assert_blocked(lambda: socket.getaddrinfo("localhost", 6379))
+finally:
+    test_sock.close()
 
 import llm_cache_router  # noqa: E402
 from llm_cache_router.pricing.manager import get_pricing_manager  # noqa: E402
@@ -42,7 +102,7 @@ async def no_pricing() -> None:
     raise AssertionError("The installed-package demo must not refresh pricing")
 
 
-get_pricing_manager().ensure_fresh = no_pricing
+get_pricing_manager().ensure_fresh = no_pricing  # type: ignore[method-assign]
 entrypoint = next(
     entry
     for entry in distribution("llm-cache-router").entry_points
